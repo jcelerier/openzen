@@ -77,11 +77,14 @@ std::vector<device> DeviceINQ::Inquire(int)
     NSError* e = nil;
     if (![task launchAndReturnError: &e]) {
         printf("%s\n", [[e localizedDescription] UTF8String]);
+        return {};
     }
     NSFileHandle* fh = pipe.fileHandleForReading;
     NSData* data = [fh readDataToEndOfFile];
     std::string_view outText((char *)data.bytes, data.length);
-    nlohmann::json jResult = nlohmann::json::parse(outText);
+    nlohmann::json jResult = nlohmann::json::parse(outText, nullptr, false);
+    if (!jResult.is_array())
+        return {};
 
     std::vector<device> devices;
     for (auto& j : jResult) {
