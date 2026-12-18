@@ -15,11 +15,19 @@
 #include "io/bluetooth/BluetoothDeviceFinder.h"
 #include "io/interfaces/BluetoothInterface.h"
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+#include "utility/bluetooth-serial-port/linux/LibBluetooth.h"
+#endif
+
 namespace zen
 {
     bool BluetoothSystem::available()
     {
+#if !defined(_WIN32) && !defined(__APPLE__)
+        return bluez::LibBluetooth::instance().available();
+#else
         return true;
+#endif
     }
 
     ZenError BluetoothSystem::listDevices(std::vector<ZenSensorDesc>& outDevices)

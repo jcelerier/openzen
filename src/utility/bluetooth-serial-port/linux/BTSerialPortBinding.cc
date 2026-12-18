@@ -4,6 +4,8 @@
 #include "../BluetoothException.h"
 #include "../BTSerialPortBinding.h"
 
+#include "LibBluetooth.h"
+
 extern "C"{
 #include <stdio.h>
 #include <errno.h>
@@ -18,11 +20,6 @@ extern "C"{
 #include <sys/types.h>
 #include <assert.h>
 
-#include <bluetooth/bluetooth.h>
-#include <bluetooth/hci.h>
-#include <bluetooth/hci_lib.h>
-#include <bluetooth/sdp.h>
-#include <bluetooth/sdp_lib.h>
 #include <bluetooth/rfcomm.h>
 }
 
@@ -55,6 +52,10 @@ BTSerialPortBinding::~BTSerialPortBinding()
 
 void BTSerialPortBinding::Connect()
 {
+	const auto& bt = zen::bluez::LibBluetooth::instance();
+	if (!bt.available())
+		throw BluetoothException("libbluetooth is not available");
+
 	Close();
 
 	// allocate an error pipe
@@ -79,7 +80,7 @@ void BTSerialPortBinding::Connect()
 	// set the connection parameters (who to connect to)
 	addr.rc_family = AF_BLUETOOTH;
 	addr.rc_channel = (uint8_t)channelID;
-	str2ba(address.c_str(), &addr.rc_bdaddr);
+	bt.str2ba(address.c_str(), &addr.rc_bdaddr);
 
 	// connect to server
 	int status = connect(data->s, (struct sockaddr *)&addr, sizeof(addr));
