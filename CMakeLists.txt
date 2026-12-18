@@ -34,12 +34,13 @@ endif()
 
 set (ZEN_BLUETOOTH_DEFAULT ON)
 
-## check if libbluetooth is available on non-Apple Unix
+## check if the libbluetooth headers are available on non-Apple Unix.
+## The library itself is opened at run time (LibBluetooth.cc).
 if(UNIX AND NOT APPLE)
-    find_library(LIBBLUETOOTH_LIBRARY
-        NAMES bluetooth)
+    find_path(LIBBLUETOOTH_INCLUDE_DIR
+        NAMES bluetooth/bluetooth.h)
 
-    if (NOT LIBBLUETOOTH_LIBRARY)
+    if (NOT LIBBLUETOOTH_INCLUDE_DIR)
         set(ZEN_BLUETOOTH_DEFAULT OFF)
 
         message("Please install libbluetooth-dev for bluetooth support")
@@ -330,10 +331,12 @@ if(ZEN_BLUETOOTH)
         list (APPEND io_bluetooth_sources
             src/utility/bluetooth-serial-port/linux/BTSerialPortBinding.cc
             src/utility/bluetooth-serial-port/linux/DeviceINQ.cc
+            src/utility/bluetooth-serial-port/linux/LibBluetooth.cc
+            src/utility/bluetooth-serial-port/linux/LibBluetooth.h
         )
 
         list (APPEND zen_optional_libs
-            bluetooth
+            ${CMAKE_DL_LIBS}
         )
     endif()
 
@@ -558,6 +561,12 @@ set(zen_include_dirs_private
         $<TARGET_PROPERTY:cereal,INTERFACE_INCLUDE_DIRECTORIES>
         $<TARGET_PROPERTY:nonstd::expected-lite,INTERFACE_INCLUDE_DIRECTORIES>
 )
+
+# The BlueZ headers found above, which need not be in the compiler's default
+# search path (sysroot, private prefix).
+if (ZEN_BLUETOOTH AND UNIX AND NOT APPLE AND LIBBLUETOOTH_INCLUDE_DIR)
+    list (APPEND zen_include_dirs_private ${LIBBLUETOOTH_INCLUDE_DIR})
+endif()
 
 if (ZEN_USE_BINARY_LIBRARIES)
     set(zen_include_dirs_private ${zen_include_dirs_private}
