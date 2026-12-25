@@ -53,6 +53,16 @@ namespace zen
             m_terminate = false;
         }
 
+        /** Releases the threads in waitToPop(), and the ones that call it later. */
+        void terminate()
+        {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_terminate = true;
+            }
+            m_cv.notify_all();
+        }
+
         void push(const T& value)
         {
             std::unique_lock<std::mutex> lock(m_mutex);

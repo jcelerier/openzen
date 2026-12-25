@@ -1,3 +1,6 @@
+#include <atomic>
+#include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <stdlib.h>
 #include <unistd.h>
@@ -27,8 +30,23 @@ using namespace std;
 
 struct bluetooth_data
 {
-	int s;
-	int rep[2];
+	// Held shared while the descriptors are used, exclusively to change them
+	std::shared_mutex mutex;
+	// Set before Close() takes the mutex, so that no new read starts
+	std::atomic_bool closing{true};
+
+	int s = -1;
+	int rep[2] = {-1, -1};
+
+	void closeDescriptors()
+	{
+		for (int* fd : {&s, &rep[0], &rep[1]})
+		{
+			if (*fd != -1)
+				close(*fd);
+			*fd = -1;
+		}
+	}
 };
 
 BTSerialPortBinding *BTSerialPortBinding::Create(string address, int channelID)
@@ -42,7 +60,6 @@ BTSerialPortBinding *BTSerialPortBinding::Create(string address, int channelID)
 BTSerialPortBinding::BTSerialPortBinding(string address, int channelID)
 	: address(address), channelID(channelID), data(new bluetooth_data())
 {
-	data->s = 0;
 }
 
 BTSerialPortBinding::~BTSerialPortBinding()
@@ -58,7 +75,9 @@ void BTSerialPortBinding::Connect()
 
 	Close();
 
-	// allocate an error pipe
+	std::unique_lock<std::shared_mutex> lock(data->mutex);
+
+	// allocate the pipe that wakes the reader up
 	if (pipe(data->rep) == -1)
 	{
 		string err("Cannot create pipe for reading - ");
@@ -76,6 +95,13 @@ void BTSerialPortBinding::Connect()
 
 	// allocate a socket
 	data->s = socket(AF_BLUETOOTH, SOCK_STREAM, BTPROTO_RFCOMM);
+	if (data->s == -1)
+	{
+		string err("Cannot create socket - ");
+		err += strerror(errno);
+		data->closeDescriptors();
+		throw BluetoothException(err);
+	}
 
 	// set the connection parameters (who to connect to)
 	addr.rc_family = AF_BLUETOOTH;
@@ -88,24 +114,33 @@ void BTSerialPortBinding::Connect()
 	fcntl(data->s, F_SETFL, sock_flags | O_NONBLOCK);
 
 	if (status != 0)
+	{
+		data->closeDescriptors();
 		throw BluetoothException("Cannot connect");
+	}
+
+	data->closing = false;
 }
 
 void BTSerialPortBinding::Close()
 {
-	if (data->s != 0)
+	if (!data->closing.exchange(true))
 	{
-		close(data->s);
+		// Wake up a pending Read(): it releases the mutex, then the descriptors
+		// can be closed. The pipe is open: only the call that set closing gets here.
 		// we don't care about the return value at this point
 		// tell the compiler so there is no unused return warning
 		[[maybe_unused]] auto ret = write(data->rep[1], "close", (strlen("close") + 1));
-		data->s = 0;
+
+		std::unique_lock<std::shared_mutex> lock(data->mutex);
+		data->closeDescriptors();
 	}
 }
 
 int BTSerialPortBinding::Read(char *buffer, int length)
 {
-	if (data->s == 0)
+	std::shared_lock<std::shared_mutex> lock(data->mutex);
+	if (data->closing)
 		throw BluetoothException("connection has been closed");
 
 	if (buffer == nullptr)
@@ -114,17 +149,12 @@ int BTSerialPortBinding::Read(char *buffer, int length)
 	if (length == 0)
 		return 0;
 
-	fd_set set;
-	FD_ZERO(&set);
-	FD_SET(data->s, &set);
-	FD_SET(data->rep[0], &set);
-
-	int nfds = (data->s > data->rep[0]) ? data->s : data->rep[0];
+	struct pollfd fds[2] = {{data->s, POLLIN, 0}, {data->rep[0], POLLIN, 0}};
 	int size = -1;
 
-	if (pselect(nfds + 1, &set, NULL, NULL, NULL, NULL) >= 0)
+	if (poll(fds, 2, -1) >= 0)
 	{
-		if (FD_ISSET(data->s, &set))
+		if (fds[0].revents != 0)
 			size = read(data->s, buffer, length);
 		else // when no data is read from rfcomm the connection has been closed.
 			size = 0;
@@ -144,7 +174,8 @@ void BTSerialPortBinding::Write(const char *buffer, int length)
 	if (length == 0)
 		return;
 
-	if (data->s == 0)
+	std::shared_lock<std::shared_mutex> lock(data->mutex);
+	if (data->closing)
 		throw BluetoothException("Attempting to write to a closed connection");
 
 	if (write(data->s, buffer, length) != length)
@@ -153,7 +184,11 @@ void BTSerialPortBinding::Write(const char *buffer, int length)
 
 bool BTSerialPortBinding::IsDataAvailable()
 {
-	int count;
+	std::shared_lock<std::shared_mutex> lock(data->mutex);
+	if (data->closing)
+		return false;
+
+	int count = 0;
 	ioctl(data->s, FIONREAD, &count);
 	return count > 0;
 }
