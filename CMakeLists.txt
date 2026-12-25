@@ -634,6 +634,12 @@ if (ZEN_TESTS)
     src/test/ClientShutdownTest.cpp
     src/test/OpenZenTests.cpp)
 
+    if (ZEN_BLUETOOTH AND UNIX AND NOT APPLE)
+        # The Bluetooth connection on a local socket pair
+        target_sources(OpenZenTests PRIVATE src/test/BluetoothCloseTest.cpp)
+        target_link_libraries(OpenZenTests PRIVATE -Wl,--wrap=socket,--wrap=connect)
+    endif()
+
     target_include_directories(OpenZenTests
         PUBLIC
             ${zen_include_dirs_public}
