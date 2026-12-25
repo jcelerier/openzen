@@ -24,14 +24,15 @@ namespace zen
 {
     namespace
     {
-        void notifyProgress(std::set<std::reference_wrapper<SensorClient>, ReferenceWrapperCmp<SensorClient>>& subscribers, float progress)
+        void notifyProgress(DiscoverySubscribers& subscribers, float progress)
         {
             ZenEvent event{};
             event.eventType = ZenEventType_SensorListingProgress;
             event.data.sensorListingProgress.progress = progress;
             event.data.sensorListingProgress.complete = progress == 1.0f;
 
-            for (auto& subscriber : subscribers)
+            std::lock_guard<std::mutex> lock(subscribers.mutex);
+            for (auto& subscriber : subscribers.clients)
                 subscriber.get().notifyEvent(event);
         }
     }
@@ -65,7 +66,12 @@ namespace zen
 
     SensorManager::~SensorManager() noexcept
     {
-        m_terminate = true;
+        {
+            // The discovery thread must not check the flag, miss the
+            // notification, then sleep
+            std::lock_guard<std::mutex> lock(m_discoveryMutex);
+            m_terminate = true;
+        }
         m_discoveryCv.notify_all();
 
         if (m_sensorDiscoveryThread.joinable())
@@ -173,7 +179,10 @@ namespace zen
     void SensorManager::subscribeToSensorDiscovery(SensorClient& client) noexcept
     {
         std::lock_guard<std::mutex> lock(m_discoveryMutex);
-        m_discoverySubscribers.insert(client);
+        {
+            std::lock_guard<std::mutex> subscribersLock(m_discoverySubscribers->mutex);
+            m_discoverySubscribers->clients.insert(client);
+        }
         m_discovering = true;
         m_discoveryCv.notify_one();
     }
@@ -195,7 +204,7 @@ namespace zen
                     return;
 
                 lock.lock();
-                notifyProgress(m_discoverySubscribers, (idx + 0.5f) / nIoSystems);
+                notifyProgress(*m_discoverySubscribers, (idx + 0.5f) / nIoSystems);
                 lock.unlock();
 
                 std::vector<ZenSensorDesc> devices;
@@ -220,7 +229,8 @@ namespace zen
                     event.eventType = ZenEventType_SensorFound;
                     event.data.sensorFound = device;
 
-                    for (auto& subscriber : m_discoverySubscribers)
+                    std::lock_guard<std::mutex> subscribersLock(m_discoverySubscribers->mutex);
+                    for (auto& subscriber : m_discoverySubscribers->clients)
                         subscriber.get().notifyEvent(event);
                 }
                 lock.unlock();
@@ -229,11 +239,12 @@ namespace zen
             }
 
             lock.lock();
-            notifyProgress(m_discoverySubscribers, 1.0f);
+            notifyProgress(*m_discoverySubscribers, 1.0f);
             
             m_devices.clear();
             m_discovering = false;
-            m_discoverySubscribers.clear();
+            std::lock_guard<std::mutex> subscribersLock(m_discoverySubscribers->mutex);
+            m_discoverySubscribers->clients.clear();
         }
     }
 

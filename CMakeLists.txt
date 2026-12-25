@@ -630,6 +630,8 @@ if (ZEN_TESTS)
     src/test/communication/ConnectionNegotiatorTest.cpp
     src/test/components/GnssComponentTest.cpp
     src/test/streaming/SerializationTest.cpp
+    src/test/SensorDiscoveryTest.cpp
+    src/test/ClientShutdownTest.cpp
     src/test/OpenZenTests.cpp)
 
     target_include_directories(OpenZenTests

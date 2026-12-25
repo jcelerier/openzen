@@ -32,15 +32,35 @@ namespace zen
 
     SensorClient::~SensorClient() noexcept
     {
+        shutdown();
+    }
+
+    void SensorClient::shutdown() noexcept
+    {
+        if (m_discoverySubscribers)
+        {
+            // A discovery may still be running
+            std::lock_guard<std::mutex> lock(m_discoverySubscribers->mutex);
+            m_discoverySubscribers->clients.erase(*this);
+        }
+
         std::lock_guard<std::mutex> lock(m_sensorsMutex);
         for (auto& pair : m_sensors)
             if (auto sensor = pair.second.lock())
                 sensor->unsubscribe(m_eventQueue);
+        m_sensors.clear();
+
+        m_eventQueue.terminate();
     }
 
     void SensorClient::listSensorsAsync() noexcept
     {
-        SensorManager::get().subscribeToSensorDiscovery(*this);
+        auto& manager = SensorManager::get();
+        {
+            std::lock_guard<std::mutex> lock(m_sensorsMutex);
+            m_discoverySubscribers = manager.discoverySubscribers();
+        }
+        manager.subscribeToSensorDiscovery(*this);
     }
 
 #ifdef ZEN_NETWORK

@@ -24,11 +24,16 @@
 
 namespace zen
 {
+    struct DiscoverySubscribers;
+
     class SensorClient
     {
     public:
         SensorClient(uintptr_t token) noexcept;
         ~SensorClient() noexcept;
+
+        /** Leaves the sensors and the discovery, and releases the threads in waitForNextEvent(). */
+        void shutdown() noexcept;
 
         /** Opts in to an asynchronous process that lists available sensors.
          * ZenEventData_SensorListingProgress events will be queued to indicate progress.
@@ -61,6 +66,9 @@ namespace zen
 
     private:
         LockingQueue<ZenEvent> m_eventQueue;
+
+        /* Set by the first listSensorsAsync(), guarded by m_sensorsMutex */
+        std::shared_ptr<DiscoverySubscribers> m_discoverySubscribers;
 
         /* Guards m_sensors: obtain()/release()/findSensor() may be called
            concurrently from several threads of the host application. */

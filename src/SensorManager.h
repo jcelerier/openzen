@@ -36,6 +36,17 @@
 namespace zen
 {
     /**
+    The clients that wait for the result of a sensor discovery. Shared by the
+    SensorManager and the clients: a client leaves it when it is destroyed, also
+    when the SensorManager was destroyed first.
+    */
+    struct DiscoverySubscribers
+    {
+        std::mutex mutex;
+        std::set<std::reference_wrapper<SensorClient>, ReferenceWrapperCmp<SensorClient>> clients;
+    };
+
+    /**
     Central class which marshalls access to the available IoSystems and their
     connected sensors. This class lives as a static singleton, which is contained
     in the get() method;
@@ -57,6 +68,8 @@ namespace zen
         /** Subscribe a client to sensor discovery */
         void subscribeToSensorDiscovery(SensorClient& client) noexcept;
 
+        std::shared_ptr<DiscoverySubscribers> discoverySubscribers() const noexcept { return m_discoverySubscribers; }
+
         void registerDataProcessor(std::unique_ptr<DataProcessor> processor) noexcept;
 
     private:
@@ -71,7 +84,7 @@ namespace zen
         void sensorLoop();
 
         std::set<std::shared_ptr<Sensor>, SensorCmp> m_sensors;
-        std::set<std::reference_wrapper<SensorClient>, ReferenceWrapperCmp<SensorClient>> m_discoverySubscribers;
+        const std::shared_ptr<DiscoverySubscribers> m_discoverySubscribers = std::make_shared<DiscoverySubscribers>();
 
         /**
         This mutex needs to be held to access or modify the m_processors vector

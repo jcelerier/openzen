@@ -73,6 +73,8 @@ ZEN_API ZenError ZenShutdown(ZenClientHandle_t handle)
     if (it == g_clients.end())
         return ZenError_InvalidClientHandle;
 
+    // A thread in ZenWaitForNextEvent can keep the client for a moment longer
+    it->second->shutdown();
     g_clients.erase(it);
     return ZenError_None;
 }
@@ -217,12 +219,8 @@ ZEN_API bool ZenWaitForNextEvent(ZenClientHandle_t handle, ZenEvent* const outEv
 
     if (auto client = getClient(handle))
     {
-        // Prevent the thread from holding on to the client resource.
-        // The SensorClient destructor guarantees that waiting threads are released before the resource is destroyed
-        auto& clientRef = *client.get();
-        client.reset();
-
-        if (auto event = clientRef.waitForNextEvent())
+        // Holds the client during the wait: ZenShutdown releases this thread
+        if (auto event = client->waitForNextEvent())
         {
             *outEvent = std::move(*event);
             return true;
